@@ -53,8 +53,11 @@ jobs:
           mkdir -p site
           cp index.html icon.png app.min.js style.min.css site/
           cp -r data site/
-          cp vendor/leaflet.markercluster/src/MarkerCluster.css site/
-          cp vendor/leaflet.markercluster/src/MarkerCluster.Default.css site/
+          # Copy the two vendored markercluster CSS files, preserving the
+          # ./vendor/leaflet.markercluster/src/ paths that index.html references.
+          mkdir -p site/vendor/leaflet.markercluster/src
+          cp vendor/leaflet.markercluster/src/MarkerCluster.css site/vendor/leaflet.markercluster/src/
+          cp vendor/leaflet.markercluster/src/MarkerCluster.Default.css site/vendor/leaflet.markercluster/src/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
