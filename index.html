@@ -27,7 +27,7 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Избори „Президент и вицепрезидент 25.10.2026“ — тур 1</h1>
+    <h1></h1><!-- set from the loaded ballot's meta.election -->
     <div class="segmented-control theme-switch" id="theme-switch" role="group" aria-label="Тема на сайта">
       <button type="button" class="seg-btn" data-theme-value="light" title="Светла тема" aria-label="Светла тема" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -60,6 +60,18 @@
         <span class="seg-label">Таблица</span>
       </button>
     </nav>
+
+    <!-- Ballot switcher: first round vs final (final is the default) -->
+    <div class="segmented-control" id="ballot-mode" role="group" aria-label="Изборен тур">
+      <button type="button" class="seg-btn" data-ballot="1" aria-label="Тур 1" title="Тур 1 (25.10.2026)" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21H5V3h9l4 4v4"/><path d="M14 3v4h4"/><path d="M8 11h5M8 15h3"/><text class="seg-num" x="18" y="23" text-anchor="middle">1</text></svg>
+        <span class="seg-label">Тур 1</span>
+      </button>
+      <button type="button" class="seg-btn active" data-ballot="2" aria-label="Тур 2" title="Тур 2 (01.11.2026)" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21H5V3h9l4 4v4"/><path d="M14 3v4h4"/><path d="M8 11h5M8 15h3"/><text class="seg-num" x="18" y="23" text-anchor="middle">2</text></svg>
+        <span class="seg-label">Тур 2</span>
+      </button>
+    </div>
 
     <!-- Common: unit switcher (districts vs settlements) -->
     <div class="segmented-control" id="unit-mode">

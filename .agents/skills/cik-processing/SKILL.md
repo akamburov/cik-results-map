@@ -25,8 +25,14 @@ framework or build step.
 
 ## The data source
 
-The raw export is a zip (e.g. `exports/export-pvr202610-tur1.zip`). It contains two
-folders:
+The raw exports are per-ballot zips whose filenames carry a `turN` token —
+`tur1`/`tur2` exist **only** in these zip filenames (everywhere else the ballots are
+named `ballot1`/`ballot2`):
+
+- first round: `exports/results_cik_bg_pvr202610_tur1_opendata_export.zip` (25.10.2026, 27 candidates)
+- final round: `exports/results_cik_bg_pvr202610_tur2_opendata_export.zip` (01.11.2026, 2 candidates)
+
+Each zip contains two folders:
 
 - **`Актуализирана база данни/`** — the CSV files we use. Extract **this** folder.
 - **`suemg/`** — ballot-scan images. **Never** extract or process this.
@@ -35,10 +41,13 @@ The CIK publishes a `readme_*.txt` inside that folder describing every file; tha
 is the authoritative field spec. Files are **UTF-8, `;`-delimited**. Despite CIK docs
 mentioning Windows-1251, the actual exports are UTF-8 — **do not transcode**.
 
-Extraction target: `exports/processed/<Актуализирана база данни>/` (gitignored).
+Extraction target: `exports/processed/ballot<N>/<Актуализирана база данни>/` (gitignored) —
+one dir per ballot, named by ballot, not by zip token:
 
 ```bash
-unzip -o exports/export-pvr202610-tur1.zip "Актуализирана база данни/*" -d exports/processed
+mkdir -p exports/processed/ballot1 exports/processed/ballot2
+unzip -o exports/results_cik_bg_pvr202610_tur1_opendata_export.zip "Актуализирана база данни/*" -d exports/processed/ballot1
+unzip -o exports/results_cik_bg_pvr202610_tur2_opendata_export.zip "Актуализирана база данни/*" -d exports/processed/ballot2
 ```
 
 ## Files in the export
@@ -111,17 +120,28 @@ preprocessing step. It:
 From the repo root (paths default to `./exports/processed` and `./data`):
 
 ```bash
-node .agents/skills/cik-processing/scripts/process.mjs
 node .agents/skills/cik-processing/scripts/process.mjs \
-  --in ./exports/processed --out ./data
+  --in ./exports/processed/ballot1 --out ./data/ballot1 --ballot ballot1
+node .agents/skills/cik-processing/scripts/process.mjs \
+  --in ./exports/processed/ballot2 --out ./data/ballot2 --ballot ballot2
 ```
+
+`--ballot ballot1|ballot2` selects the data date baked into `meta.json`
+(ballot1 → 25.10.2026; ballot2 → 01.11.2026). `meta.election` is the same for both
+ballots («Президент и вицепрезидент 10.2026 г.», no «тур N» — the site's switcher
+already shows the ballot); `--label`/`--date` override individually. Output goes to `data/ballot<N>/*.json` — per-ballot
+subdirectories with the shared `data/*.geojson` staying at the root.
 
 Because the script reads paths from `--in`/`--out` (defaulting relative to the current
 working directory), the skill is portable: copy it anywhere and pass explicit paths.
 There is **no build step** anywhere else; the page loads JSON, not CSVs. (Previewing the
 site is a separate, repo concern — `node scripts/serve.mjs`.)
 
-## Output schema (data/*.json)
+## Output schema (data/ballot<N>/*.json)
+
+The four result files are written **per ballot** (`data/ballot1/`, `data/ballot2/`);
+the choropleth geometry (`data/districts.geojson`, `data/settlements.geojson`) is
+shared across ballots and lives at the `data/` root.
 
 ### `meta.json`
 `{ election, dataDate, parties:[{id,name}], candidates:[{partyId,partyName,listNo,name}],
@@ -163,18 +183,22 @@ exception — its sections span 23/24/25 ИР, so its `region` is the collapsed 
 ## Verification
 
 `process.mjs` prints a summary; also eyeball:
-- `meta.stats.totalSections` = 12,719 and `totalValid` ≈ 1,454,357 (official 8.1 =
-  1,454,359; the export trails the live site slightly).
+- `meta.stats.totalSections` — every section in the export (ballot1: 12,719;
+  ballot2: 12,717) · `totalValid` (ballot1 ≈ 1,454,357, official 8.1 = 1,454,359 —
+  the export trails the live site slightly; ballot2 = 1,844,103).
 - `meta.stats.sectionsWithCoords` ≈ 12.4k; every `sections.json` entry has finite
   `lon`/`lat`.
 - Every party `id` in any `votes` maps to an id in `meta.parties`.
 - `lead.id` in `districts.json`/`sections.json` exists in `meta.parties`.
 - Running `process.mjs` twice yields identical output (determinism).
+- Share the «Тур N» wording: UI labels are Bulgarian (the switcher; `meta.election`
+  carries no ballot number); identifiers are
+  `ballot1`/`ballot2`; `tur1`/`tur2` appear only in the zip filenames.
 
 ## Rules
 
 - **Never commit** `exports/` (it is gitignored). Commit only source + regenerated
-  `data/*.json`.
+  `data/ballot*/**.json`.
 - When you change `process.mjs`, re-run it and commit the regenerated JSON in the same
   change; keep the output schema above in sync with the code.
 - User-facing strings, party names, and region names are **Bulgarian**; code identifiers

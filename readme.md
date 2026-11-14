@@ -40,10 +40,10 @@ so the site is fully static and requires no runtime API.
   (served minified as `app.min.js`); no React, no bundler, no `npm install`.
 - **Preprocessing:** two tiny Node scripts, dependency-free, each bundled in its own
   skill:
-  - `.agents/skills/cik-processing/scripts/process.mjs` — CIK CSVs → `data/*.json`
-    (uses only `fs` + `readline`).
+  - `.agents/skills/cik-processing/scripts/process.mjs` — CIK CSVs →
+    `data/ballotN/*.json` (uses only `fs` + `readline`). Run per ballot.
   - `.agents/skills/geo-processing/scripts/build-geo.mjs` — boundary GeoJSON →
-    `data/*.geojson` (choropleth geometry).
+    `data/*.geojson` (shared choropleth geometry).
 - **Hosting:** GitHub Pages [akamburov.github.io/cik-results-map/](https://akamburov.github.io/cik-results-map/).
 
 ## Project layout
@@ -54,7 +54,7 @@ so the site is fully static and requires no runtime API.
 ├── .agents/skills/
 │   ├── cik-processing/
 │   │   ├── SKILL.md          # CIK data-processing skill
-│   │   └── scripts/process.mjs   # CSV → data/*.json (dependency-free)
+│   │   └── scripts/process.mjs   # CSV → data/ballotN/*.json (dependency-free)
 │   └── geo-processing/
 │       ├── SKILL.md          # choropleth geometry skill
 │       └── scripts/
@@ -72,14 +72,15 @@ so the site is fully static and requires no runtime API.
 │   └── leaflet.markercluster/  # vendored Leaflet.markercluster (ESM source, bundled at minify time)
 ├── scripts/
 │   ├── serve.mjs             # tiny local static server for preview (Node built-ins)
+│   ├── ui-check.mjs          # responsive layout checks in Orca's browser (11 widths)
+│   ├── ui-states.mjs         # model-based test: every action from every UI state
+│   ├── lib/browser.mjs       # shared Orca-browser helpers + page probes
 │   └── minify.mjs            # bundle + minify app.js with esbuild (via npx) → app.min.js
 ├── data/                     # GENERATED (committed)
-│   ├── meta.json
-│   ├── sections.json
-│   ├── districts.json
-│   ├── settlements.json
-│   ├── districts.geojson     #   one polygon feature per electoral district
-│   └── settlements.geojson   #   settlement land polygons keyed by EKATTE
+│   ├── ballot1/              #   first round (25.10.2026): meta/sections/districts/settlements.json
+│   ├── ballot2/              #   final round (01.11.2026): same four files — featured by default
+│   ├── districts.geojson     #   shared: one polygon feature per electoral district
+│   └── settlements.geojson   #   shared: settlement land polygons keyed by EKATTE
 ├── icon.png                  # favicon
 ├── LICENSE
 └── exports/                  # raw CIK export + boundary GeoJSON (gitignored)
@@ -88,16 +89,20 @@ so the site is fully static and requires no runtime API.
 ## Getting started
 
 ```bash
-# 1) (optional, when refreshing election data) regenerate the aggregates
-node .agents/skills/cik-processing/scripts/process.mjs
+# 1) (optional, when refreshing election data) regenerate the aggregates — per ballot
+node .agents/skills/cik-processing/scripts/process.mjs \
+  --in exports/processed/ballot1 --out data/ballot1 --ballot ballot1
+node .agents/skills/cik-processing/scripts/process.mjs \
+  --in exports/processed/ballot2 --out data/ballot2 --ballot ballot2
 
 # 1b) run the unit tests (Node built-in runner — no install)
 node --test test/app-core.test.js
 
-# 2) (optional, when refreshing boundaries) rebuild the choropleth geometry,
-#    then verify it against the election data
+# 2) (optional, when refreshing boundaries) rebuild the shared choropleth geometry
+#    (canonical ballot: ballot2), then verify it against BOTH ballots' aggregates
 node .agents/skills/geo-processing/scripts/build-geo.mjs
-node .agents/skills/geo-processing/scripts/check-geo.mjs
+node .agents/skills/geo-processing/scripts/check-geo.mjs --ballot ballot1
+node .agents/skills/geo-processing/scripts/check-geo.mjs --ballot ballot2
 
 # 3) serve the site locally (any static server works; Pages does it automatically)
 node scripts/serve.mjs           # → http://localhost:8000
@@ -141,8 +146,11 @@ Raw files:
 | `candidates.txt` | 27 | Candidate lists (president & vice-president) |
 | `protocols.txt` | 24,558 | Section protocol forms (reconciliation) |
 
-Generated current numbers (from `meta.json`): **32 electoral regions, 12,364 mapped
-sections, 1,439,313 valid votes**.
+Generated current numbers (from `meta.json`): **32 electoral regions**; ballot 1 —
+12,364 mapped sections, 1,454,357 valid votes (27 candidates); ballot 2 — 12,438
+mapped sections, 1,844,103 valid votes (2 candidates, runoff). The site opens on the
+final ballot (Тур 2); a `Тур 1 / Тур 2` switcher swaps the results while the shared
+map geometry stays put.
 
 For the full field maps and how to reprocess a new export, see the
 `cik-processing` skill (`.agents/skills/cik-processing/SKILL.md`). For the boundary
@@ -192,13 +200,79 @@ node --test test/app-core.test.js
 The `deploy.yml` CI job runs this suite (plus the data/geometry validation
 scripts) on every push to `main`.
 
+### Responsive UI check (local, needs a browser)
+
+`scripts/ui-check.mjs` drives Orca's built-in browser (through the `orca` CLI)
+at 11 widths from 360 to 1440px, using mobile emulation at 700px and below.
+At each width it checks that:
+- the page never scrolls sideways;
+- the top bar and the filter bar each stay one row, with nothing cut off;
+- opening or closing the results popup never resizes, moves or zooms the map;
+- the popup shows exactly 4 candidate rows at 700px and below, and at most
+  30% of the viewport above that;
+- switching Table → Map leaves the bars and the map exactly where they were.
+
+```bash
+node scripts/serve.mjs &        # the site must be served
+node scripts/ui-check.mjs       # [baseUrl] [--keep]; prints SKIP without Orca
+```
+
+Run it after any layout/CSS change. It is not part of CI (it needs a browser).
+
+### State-coverage UI test (local, needs a browser)
+
+`scripts/ui-states.mjs` is a model-based test of the map UI's controls.
+
+- **The state:** tab × ballot × unit × map mode × popup open/closed × popup
+  showing totals or a record, which gives 64 combinations.
+- **The actions:**
+  - the four switches;
+  - the popup title bar;
+  - «back to totals»;
+  - clicking a region;
+  - clicking empty map;
+  - clicking a table row.
+
+A small model in the script encodes the outcome the spec requires for each
+action. For example, a ballot switch returns the popup to the totals, and a
+region click opens and expands it.
+
+The test walks the app until **every action has been taken from every
+reachable state**, which is about 300 steps per width. After each step it
+checks that:
+- the observed state matches the model;
+- the map has not moved or re-zoomed, and the regions are still aligned with
+  the base map;
+- the popup follows its rules (the back arrow, the totals list, 4 rows on
+  mobile, ≤30% on desktop);
+- the bar layout is intact;
+- no new console errors appeared.
+
+```bash
+node scripts/serve.mjs &
+node scripts/ui-states.mjs --smoke         # quick: ~22-step tour at 393, 800, 1280px (~1.5 min)
+node scripts/ui-states.mjs                 # full walk: every edge; long (~10 min per width)
+node scripts/ui-states.mjs --widths=393    # one width
+```
+
+`--smoke` replaces the full walk with a fixed tour that covers each action and
+feature once, with the same model and assertions:
+- a ballot switch with a place open, and again with the popup collapsed;
+- the table's centred row, then «show on map» from a table row;
+- a settlement record;
+- the switches from the totals.
+
+Run the smoke tour after UI changes. Keep the full walk for larger changes.
+
+It shares its browser helpers with `ui-check.mjs` (`scripts/lib/browser.mjs`).
+
 ## Minifying the JS + CSS
 
 `index.html` loads a single bundled + minified `app.min.js` (one file: it
 contains `app.js`, `app-core.js`, and the vendored Leaflet.markercluster,
 all inlined and minified; `leaflet` stays external, resolved by the
 importmap) and a minified `style.min.css`. Both are **committed generated
-artifacts** (like `data/*.json`): you edit the source, then regenerate:
+artifacts** (like `data/ballot*/**.json`): you edit the source, then regenerate:
 
 ```bash
 node scripts/minify.mjs app.js style.css

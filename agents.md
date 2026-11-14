@@ -15,10 +15,23 @@ For any agent (pi, Codex, Claude, GitHub Copilot, …) working in this repositor
   `.agents/skills/cik-processing/SKILL.md` for the CIK CSV field maps, extraction,
   output schema, and how to regenerate.
 - **Rule of thumb:** never commit the raw export (`exports/` is gitignored);
-  commit only source + generated `data/*.json`.
+  commit only source + generated `data/ballot*/**.json`.
 - **Testing:** keep deterministic logic in `app-core.js` (no DOM/Leaflet); add
   `node:test` cases in `test/app-core.test.js`. Run with `node --test test/app-core.test.js`.
   Move new pure helpers there, not into `app.js`, so they stay unit-testable.
+- **UI layout:** after any layout/CSS change, run `node scripts/ui-check.mjs`
+  (with `node scripts/serve.mjs` running). It drives Orca's built-in browser at
+  11 widths (360–1440px). It asserts that the top bar and the filter bar are one
+  row each with nothing cut off, that the popup never resizes, moves or zooms the
+  map, that it shows 4 candidate rows on mobile, and that switching tabs moves
+  nothing. It prints SKIP when no Orca CLI is available.
+- **UI behaviour:** after changing a control, the popup or the map interaction,
+  run `node scripts/ui-states.mjs --smoke` (a ~1.5 min tour at 393/800/1280px).
+  Run it without `--smoke` (the full walk, long) only for larger changes. It is model-based and walks every action
+  (the 4 switches, the popup toggle, back, region, empty map and table row)
+  from every reachable state. After every step it asserts the spec's outcome
+  and that the map never moves. When a behaviour changes on purpose, update the
+  `ACTIONS` model in the script together with the spec.
 - **Order matters:** run the `cik-processing` skill's `process.mjs` (if data changed)
   **before** anything that reads the JSON — the page loads JSON, not CSVs.
 
@@ -31,7 +44,7 @@ cik-results-map/
 ├── .agents/skills/
 │   ├── cik-processing/
 │   │   ├── SKILL.md          # CIK data processing (skill)
-│   │   └── scripts/process.mjs   # CSV → data/*.json (Node built-ins only)
+│   │   └── scripts/process.mjs   # CSV → data/ballotN/*.json (Node built-ins only)
 │   └── geo-processing/
 │       ├── SKILL.md          # choropleth geometry (skill)
 │       └── scripts/
@@ -50,16 +63,22 @@ cik-results-map/
 │   └── leaflet.markercluster/  # vendored Leaflet.markercluster (ESM source, bundled at minify time)
 ├── scripts/
 │   ├── serve.mjs             # preview: node scripts/serve.mjs [port]
+│   ├── ui-check.mjs          # responsive layout checks in Orca's browser (11 widths)
+│   ├── ui-states.mjs         # model-based test: every action from every UI state
+│   ├── lib/browser.mjs       # shared Orca-browser helpers + page probes
 │   └── minify.mjs            # bundle+minify app.js / minify style.css with esbuild (via npx) (run after editing source)
 ├── data/                      # GENERATED (committed): JSON the viewer fetches
-│   ├── meta.json            #   parties, candidates, regions, stats, vote totals
-│   ├── sections.json        #   ballot boxes w/ coords, votes per party, winner
-│   ├── districts.json       #   district-level aggregates (one per district)
-│   ├── settlements.json     #   settlement-level aggregates (one per settlement)
-│   ├── districts.geojson   #   one polygon feature per district (23/24/25 ИР merged)
-│   └── settlements.geojson #   settlement land polygons keyed by EKATTE
+│   ├── ballot1/             #   first round (25.10.2026, 27 candidates):
+│   │   ├── meta.json        #     parties, candidates, regions, stats, vote totals
+│   │   ├── sections.json    #     ballot boxes w/ coords, votes per party, winner
+│   │   ├── districts.json   #     district-level aggregates
+│   │   └── settlements.json #     settlement-level aggregates
+│   ├── ballot2/             #   final round (01.11.2026, 2 candidates) — DEFAULT
+│   │   └── (same four files)
+│   ├── districts.geojson   #   shared: one polygon feature per district (23/24/25 ИР merged)
+│   └── settlements.geojson #   shared: settlement land polygons keyed by EKATTE
 └── exports/                   # RAW, gitignored — do not commit
-    ├── processed/<Актуализирана база данни>/   # extracted CSVs
+    ├── processed/ballot<N>/<Актуализирана база данни>/   # extracted CSVs, per ballot
     └── geo/                 #   provinces/municipalities/settlements GeoJSON
 ```
 
@@ -70,23 +89,26 @@ both skills and their bundled scripts in sync.
 
 ## Data contract
 
-The `cik-processing` skill's `process.mjs` **produces** `data/*.json`; the
-`geo-processing` skill's `build-geo.mjs` **produces** `data/*.geojson`; the viewer
-(`app.js`)** consumes** them via `fetch('./data/*.json')`. This is the contract:
+The `cik-processing` skill's `process.mjs` **produces** `data/ballot<N>/*.json` (run
+per ballot: `--in exports/processed/ballot1 --out data/ballot1 --ballot ballot1`, then
+`ballot2`); the `geo-processing` skill's `build-geo.mjs` **produces** the shared
+`data/*.geojson` (from a canonical ballot, default `ballot2`); the viewer (`app.js`)**
+consumes** them via `fetch('./data/ballotN/*.json')` + `fetch('./data/*.geojson')`.
+This is the contract:
 
-| File             | Producer (skill)                              | Consumer (viewer)                                      |
+| File (per ballot unless noted) | Producer (skill)                              | Consumer (viewer)                                      |
 |------------------|-----------------------------------------------|-------------------------------------------------------|
-| `meta.json`      | parties list, candidate list, region names,   | legend colors, filter options, UI labels              |
+| `ballotN/meta.json`      | parties list, candidate list, region names,   | legend colors, filter options, UI labels              |
 |                  | `stats.totalSections`, `stats.totalValid`,     |                                                       |
-|                  | `stats.sectionsWithCoords`                     |                                                       |
-| `sections.json`  | one entry per mapped ballot box: `id`,       | map markers (lat/lng), winner color, per-party votes  |
+|                  | `stats.sectionsWithCoords`, `election`, `dataDate` |                                                   |
+| `ballotN/sections.json`  | one entry per mapped ballot box: `id`,       | map markers (lat/lng), winner color, per-party votes  |
 |                  | `name`, `lat`, `lng`, `regionId`,            |                                                       |
 |                  | `votes[] {id, name, votes}`, `winnerId`     |                                                       |
-| `districts.json` | one entry per district: `id`, `name`,        | district-level choropleth / table rows                |
+| `ballotN/districts.json` | one entry per district: `id`, `name`,        | district-level choropleth / table rows                |
 |                  | `lat`, `lng`, `votes[]`, `winnerId`         |                                                       |
-| `settlements.json` | one entry per settlement: `id`, `name`,    | settlement-level table rows                           |
+| `ballotN/settlements.json` | one entry per settlement: `id`, `name`,    | settlement-level table rows                           |
 |                  | `region`, `votes[]`, `winnerId`              |                                                       |
-| `districts.geojson` | `geo-processing` skill's `build-geo.mjs`   | district choropleth polygons; `properties.districts[]`|
+| `districts.geojson` (shared) | `geo-processing` skill's `build-geo.mjs`   | district choropleth polygons; `properties.districts[]`|
 |                  | (boundaries from `exports/geo/`) → one      | names must match `districts.json` `name`              |
 |                  | feature per district, WGS84 geometry        |                                                       |
 | `settlements.geojson` | `build-geo.mjs` → land polygons keyed | settlement choropleth; `ekatte` joins                 |
@@ -96,8 +118,9 @@ The `cik-processing` skill's `process.mjs` **produces** `data/*.json`; the
 
 1. Every `votes[].id` references a `meta.parties[i].id` — no dangling ids.
 2. Every `sections.json` entry has finite `lat`/`lng` (no null, no NaN).
-3. `meta.stats.totalValid` is a plausible total (≈ 1,454,357 for 2026 BG election,
-   matching CIK's official 8.1 within ≤2) and `totalSections` = 12,719.
+3. `meta.stats.totalValid` is a plausible total (ballot1 ≈ 1,454,357; ballot2 =
+   1,844,103; matching CIK's official 8.1 within ≤2) and `totalSections`
+   (ballot1 = 12,719, ballot2 = 12,717).
 4. Running `process.mjs` twice produces byte-identical output (deterministic).
 5. `districts.json` / `settlements.json` are derived from `sections.json` — the viewer
    never sums sections itself; it reads the pre-aggregated JSON.
@@ -107,6 +130,11 @@ The `cik-processing` skill's `process.mjs` **produces** `data/*.json`; the
    sliver parts from the upstream boundaries.
 8. `32. Извън страната` intentionally has no polygon (votes abroad); settlements with
    6-digit EKATTEs fall back to circle markers.
+9. Ballots: result data per ballot (`ballot1`/`ballot2`, two rounds), shared geometry;
+   the viewer's ballot switch (`state.ballot = 1|2`, default 2 = final) fetches only
+   the active ballot's four files, keeps the shared geometry and the map view;
+   parties common to both ballots keep their colour (same CIK id → same colour).
+   Zip-filename tokens `tur1`/`tur2` never appear in code or folder names.
 
 If the skill changes an output schema, **update the viewer and this table together**.
 

@@ -30,13 +30,17 @@ function arg(name, fallback) {
   return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 const DATA = resolve(arg('--data', './data'));
+// Per-ballot result aggregates live in data/ballotN/; the geometry is shared.
+// Run once per ballot (e.g. --ballot ballot1, then --ballot ballot2).
+const BALLOT = arg('--ballot', 'ballot2');
 const read = (f) => JSON.parse(readFileSync(join(DATA, f), 'utf8'));
 
-const districts = read('districts.json');
-const settlements = read('settlements.json');
-const sections = read('sections.json');
+const districts = read(`${BALLOT}/districts.json`);
+const settlements = read(`${BALLOT}/settlements.json`);
+const sections = read(`${BALLOT}/sections.json`);
 const geoDistricts = read('districts.geojson');
 const geoSettlements = read('settlements.geojson');
+console.log(`  ballot:      ${BALLOT}`);
 
 const failures = [];
 const fail = (msg) => failures.push(msg);

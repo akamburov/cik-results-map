@@ -228,10 +228,12 @@ test('sortRows does not mutate the input array', () => {
   sortRows(rows, { col: 'valid', dir: -1 }, REF());
   assert.deepEqual(rows.map((r) => r.name), before);
 });
-test('sortRows matches hand-written fixtures from the committed data layer', () => {
-  const districts = readData('districts.json');
-  const sorted = sortRows(districts, { col: 'valid', dir: -1 }, readData('meta.json'));
-  for (let i = 1; i < sorted.length; i++) {
-    assert.ok(sorted[i - 1].valid >= sorted[i].valid, 'districts must be sorted by valid desc');
-  }
-});
+for (const ballot of ['ballot1', 'ballot2']) {
+  test(`sortRows matches hand-written fixtures from the committed data layer (${ballot})`, () => {
+    const districts = readData(`${ballot}/districts.json`);
+    const sorted = sortRows(districts, { col: 'valid', dir: -1 }, readData(`${ballot}/meta.json`));
+    for (let i = 1; i < sorted.length; i++) {
+      assert.ok(sorted[i - 1].valid >= sorted[i].valid, `${ballot}: districts must be sorted by valid desc`);
+    }
+  });
+}

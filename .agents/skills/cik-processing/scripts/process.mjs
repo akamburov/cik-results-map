@@ -39,7 +39,23 @@ const flag = (name) => {
 };
 const DATA_DIR = resolve(process.cwd(), flag('--in') ?? 'exports/processed');
 const OUT_DIR = resolve(process.cwd(), flag('--out') ?? 'data');
-const ELECTION = 'Президент и вицепрезидент 10.2026 г., тур 1';
+
+// Election label (shared by both ballots — the UI's Тур 1 / Тур 2 switcher
+// already shows which ballot is loaded, so the label carries no ballot number)
+// + per-ballot data date. `ballot1`/`ballot2` are the internal names
+// (folders/ids); `tur1`/`tur2` exist only as the CIK zip filenames.
+const DEFAULT_ELECTION = 'Президент и вицепрезидент 10.2026 г.';
+const BALLOT = {
+  ballot1: { dataDate: '25.10.2026' },
+  ballot2: { dataDate: '01.11.2026' },
+};
+const ballot = flag('--ballot');
+const ELECTION = flag('--label') ?? DEFAULT_ELECTION;
+const DATA_DATE = flag('--date') ?? (ballot ? BALLOT[ballot]?.dataDate : undefined) ?? '25.10.2026';
+if (ballot && !BALLOT[ballot]) {
+  console.error(`[process] Unknown --ballot "${ballot}" (expected ballot1 or ballot2).`);
+  process.exit(1);
+}
 
 // --- helpers ---------------------------------------------------------------
 
@@ -329,7 +345,7 @@ const overall = Object.entries(leadOverall).sort((a, b) => b[1] - a[1]);
 
 const meta = {
   election: ELECTION,
-  dataDate: '25.10.2026',
+  dataDate: DATA_DATE,
   parties,
   candidates,
   partyColors,

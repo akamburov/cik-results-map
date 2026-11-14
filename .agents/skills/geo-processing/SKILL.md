@@ -47,11 +47,14 @@ reference material for the Sofia/Пловдив splits, not script inputs.
 
 ### Election aggregates (generated, committed)
 
-Produced by the **`cik-processing` skill** — run that first:
+Produced by the **`cik-processing` skill** — run that first. Result data is written
+**per ballot** (`data/ballot1/`, `data/ballot2/`) while the geometry is shared at the
+`data/` root:
 
-- `data/settlements.json` — determines *which* EKATTEs need polygons.
-- `data/districts.json` — canonical 32 electoral-district names (`name`).
-- `data/sections.json` — per-section results (used by the verifier to recompute winners).
+- `data/ballot2/settlements.json` — determines *which* EKATTEs need polygons
+  (canonical ballot; `ballot1` differs on only 10 counted/uncounted EKATTEs).
+- `data/ballot2/districts.json` — canonical 32 electoral-district names (`name`).
+- `data/ballot*/sections.json` — per-section results (used by the verifier to recompute winners).
 
 ## The province → electoral-district mapping
 
@@ -98,14 +101,18 @@ node .agents/skills/geo-processing/scripts/build-geo.mjs \
   --in ./exports/geo --out ./data
 ```
 
-`--out` is also the directory `settlements.json` is read from. Both paths default
-relative to the **current working directory**, so the skill is portable.
+`--out` is also the directory the canonical ballot's `settlements.json` is read from
+(`<out>/<--ballot>/settlements.json`, default `ballot2` — the final round;):
+Both paths default relative to the **current working directory**, so the skill is
+portable. The geometry is shared across ballots: rebuild it once with a canonical
+ballot, not per ballot.
 
-Then verify (exit code 1 on any failure):
+Then verify (exit code 1 on any failure) against each ballot's aggregates:
 
 ```bash
-node .agents/skills/geo-processing/scripts/check-geo.mjs
-node .agents/skills/geo-processing/scripts/check-geo.mjs --data ./data
+node .agents/skills/geo-processing/scripts/check-geo.mjs --ballot ballot1
+node .agents/skills/geo-processing/scripts/check-geo.mjs --ballot ballot2
+node .agents/skills/geo-processing/scripts/check-geo.mjs --data ./data --ballot ballot2
 ```
 
 Previewing the site is a separate, repo concern — `node scripts/serve.mjs`.
@@ -163,7 +170,9 @@ Both files are plain WGS84 `FeatureCollection`s (lon/lat order, Leaflet-ready).
    EKATTEs.
 
 `build-geo.mjs` is deterministic: running it twice yields byte-identical files. If a run
-is not reproducible, something is iterating a Map/Set in an unstable way.
+is not reproducible, something is iterating a Map/Set in an unstable way. (Across
+ballots: re-running with a different `--ballot` may change ~10 EKATTEs'
+counted/uncounted hatch status, never the polygon geometry.)
 
 ## Rules
 

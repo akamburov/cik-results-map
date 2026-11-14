@@ -33,6 +33,10 @@ function arg(name, fallback) {
 }
 const IN = resolve(arg('--in', './exports/geo'));
 const OUT = resolve(arg('--out', './data'));
+// Which ballot's elections aggregates feed the polygon selection. The geometry
+// is shared across ballots (the polled-section set is the same), so one ballot
+// (the default/final, ballot2) is canonical.
+const BALLOT = arg('--ballot', 'ballot2');
 
 const read = (dir, f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
 
@@ -167,7 +171,7 @@ writeFileSync(
 // Settlements choropleth (land zones keyed by EKATTE)
 // ----------------------------------------------------------------------------
 
-const settlements = read(OUT, 'settlements.json');
+const settlements = read(OUT, `${BALLOT}/settlements.json`);
 // 5-digit cadastral EKATTEs that have polled sections in the election export
 // (6-digit foreign ones have no cadastral polygons anywhere → circle markers).
 const normEkatte = (v) => String(v).replace(/\D/g, '').padStart(5, '0');
