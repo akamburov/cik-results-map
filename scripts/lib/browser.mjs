@@ -173,24 +173,31 @@ export function probeMap() {
     const mm = img && /\/(\d+)\/\d+\/\d+\.png/.exec(img.src);
     if (mm && z > best) { best = z; zoom = Number(mm[1]); }
   }
-  const canvas = document.querySelector('.leaflet-overlay-pane canvas');
+  // Every vector canvas (polygons, and the dots' own renderer once used).
+  // Leaflet's canvas renderer sits at −padding × size (padding 0.1) when the
+  // map is at rest; its drawing offset must undo the canvas element's own
+  // translation (it draws in layer coordinates) — a mismatch means the shapes
+  // are painted shifted against the base map even though the canvas sits right.
+  const want = [-Math.round(m.width * 0.1), -Math.round(m.height * 0.1)];
   let canvasOff = null, painted = null, drawOffsetError = null;
-  if (canvas && m.width > 0) {
+  for (const canvas of document.querySelectorAll('.leaflet-overlay-pane canvas')) {
+    if (m.width <= 0) break;
     const c = canvas.getBoundingClientRect();
-    canvasOff = [Math.round(c.left - m.left), Math.round(c.top - m.top)];
-    // The drawing offset must undo the canvas element's own translation
-    // (Leaflet draws in layer coordinates): a mismatch means the regions are
-    // painted shifted against the base map even though the canvas sits right.
+    const off = [Math.round(c.left - m.left), Math.round(c.top - m.top)];
+    // report the canvas furthest from where it should be
+    if (!canvasOff || Math.abs(off[0] - want[0]) + Math.abs(off[1] - want[1]) >
+        Math.abs(canvasOff[0] - want[0]) + Math.abs(canvasOff[1] - want[1])) canvasOff = off;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const t = ctx.getTransform();
     const mt = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(canvas.style.transform);
     if (mt) {
-      const s = canvas.width / c.width; // devicePixelRatio as Leaflet applied it
-      drawOffsetError = [Math.round(t.e + Number(mt[1]) * s), Math.round(t.f + Number(mt[2]) * s)];
+      const sc = canvas.width / c.width; // devicePixelRatio as Leaflet applied it
+      const err = [Math.round(t.e + Number(mt[1]) * sc), Math.round(t.f + Number(mt[2]) * sc)];
+      if (!drawOffsetError || Math.abs(err[0]) + Math.abs(err[1]) > Math.abs(drawOffsetError[0]) + Math.abs(drawOffsetError[1])) drawOffsetError = err;
     }
-    // sampled count of drawn (non-transparent) pixels: 0 = regions not drawn
+    // sampled count of drawn (non-transparent) pixels: 0 = nothing drawn
     const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    painted = 0;
+    painted = painted || 0;
     for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0) painted++;
   }
   return {
@@ -200,7 +207,7 @@ export function probeMap() {
     canvasOff,
     painted,
     drawOffsetError, // [0,0] = paths drawn where the canvas is
-    canvasWant: [-Math.round(m.width * 0.1), -Math.round(m.height * 0.1)],
+    canvasWant: want,
   };
 }
 

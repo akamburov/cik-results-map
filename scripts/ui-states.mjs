@@ -197,22 +197,35 @@ function act({ kind, sel, mapKind }) {
     // bare base map (fills are drawn at 0.75–0.8 opacity, alpha ≈ 191–204, so
     // > 150 means inside). Reads the vector canvas pixels; the element at the point
     // must be the canvas itself (not a cluster icon, a control, or the popup).
-    const canvas = document.querySelector('.leaflet-overlay-pane canvas');
-    if (!canvas) return { error: 'no vector canvas' };
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const cr = canvas.getBoundingClientRect();
+    // all vector canvases: polygons, and the dots' own renderer once used
+    const canvases = [...document.querySelectorAll('.leaflet-overlay-pane canvas')].map((canvas) => ({
+      canvas,
+      r: canvas.getBoundingClientRect(),
+      data: canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data,
+    }));
+    if (!canvases.length) return { error: 'no vector canvas' };
     const mr = document.querySelector('#map').getBoundingClientRect();
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const alpha = (px, py) => {
-      const ix = Math.floor(((px - cr.left) * canvas.width) / cr.width);
-      const iy = Math.floor(((py - cr.top) * canvas.height) / cr.height);
-      if (ix < 0 || iy < 0 || ix >= canvas.width || iy >= canvas.height) return -1;
-      return data[(iy * canvas.width + ix) * 4 + 3];
+    const px4 = ({ canvas, r, data }, px, py) => {
+      const ix = Math.floor(((px - r.left) * canvas.width) / r.width);
+      const iy = Math.floor(((py - r.top) * canvas.height) / r.height);
+      if (ix < 0 || iy < 0 || ix >= canvas.width || iy >= canvas.height) return [0, 0, 0, 0];
+      const i = (iy * canvas.width + ix) * 4;
+      return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+    };
+    const alpha = (c, px, py) => px4(c, px, py)[3];
+    // a clickable record is filled with its winner's (saturated) party colour;
+    // the grey hatched «no polling section» areas are drawn too but only carry
+    // a tooltip, so clicking them counts as an empty-map click — avoid them
+    const coloured = (c, px, py) => {
+      const [r, g, b, a] = px4(c, px, py);
+      return a > 150 && Math.max(r, g, b) - Math.min(r, g, b) > 30;
     };
     const d = mapKind === 'feature' ? 3 : 6;
     const ok = (px, py) => [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]].every(([dx, dy]) => {
-      const a = alpha(px + dx, py + dy);
-      return document.elementFromPoint(px + dx, py + dy) === canvas && (mapKind === 'feature' ? a > 150 : a === 0);
+      const hit = canvases.find((c) => c.canvas === document.elementFromPoint(px + dx, py + dy));
+      if (!hit) return false; // a cluster icon, a control, the popup …
+      // feature: drawn on the topmost canvas; empty: nothing drawn on any
+      return mapKind === 'feature' ? coloured(hit, px + dx, py + dy) : canvases.every((c) => alpha(c, px + dx, py + dy) === 0);
     });
     const cx = mr.left + mr.width / 2, cy = mr.top + mr.height / 2;
     let best = null;

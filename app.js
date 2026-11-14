@@ -584,6 +584,21 @@ function setStatus(msg) {
 // ---- map -------------------------------------------------------------------
 
 let map = null;
+
+// Dots get a generous click/tap target beyond their drawn radius, so small
+// settlements are easy to hit (more on touch screens). Done per marker, not
+// with the canvas renderer's `tolerance`: that would also widen polygon
+// borders, letting a click near a border land on the neighbouring region; and
+// a second canvas renderer for the dots would sit on top and swallow polygon
+// clicks. Overrides Leaflet's hit-test hook `_clickTolerance` (Path); the
+// pointer type is read per hit test, so hybrid touch/mouse devices get the
+// right target as they switch.
+const coarsePointer = window.matchMedia('(pointer: coarse)');
+class Dot extends CircleMarker {
+  _clickTolerance() {
+    return super._clickTolerance() + (coarsePointer.matches ? 8 : 3);
+  }
+}
 let fillLayer = null;   // choropleth (GeoJSON polygons)
 let markerLayer = null; // circle markers / clusters
 let basemap = null;
@@ -634,11 +649,9 @@ function renderChoropleth(layer) {
     new GeoJSON(f, {
       style: { color: '#ffffff', weight: 1, fillColor: partyColor(leadId), fillOpacity: 0.8 },
     })
-      .bindTooltip(
-        recs.length > 1
-          ? `${merged.name}<br>` + recs.map((r) => `${r.name.split('.')[0]} ИР: ${candidateName(r.lead.id)}`).join(' · ')
-          : `${rowName(merged)} — ${candidateName(leadId)}`
-      )
+      // «name — winner», like every other hover text (the merged Sofia polygon
+      // names the winner over districts 23–25 together, as it is coloured)
+      .bindTooltip(`${rowName(merged)} — ${candidateName(leadId)}`)
       .on('click', (e) => { openRecord(merged); DomEvent.stopPropagation(e); })
       .addTo(layer);
   }
@@ -681,7 +694,7 @@ function settlementChoropleth(layer) {
     new GeoJSON(f, {
       style: { color: '#ffffff', weight: 0.6, fillColor: partyColor(record.lead.id), fillOpacity: 0.75, stroke: false },
     })
-      .bindTooltip(`${record.name} — ${candidateName(record.lead.id)} · ${fmt(record.valid)}`)
+      .bindTooltip(`${record.name} — ${candidateName(record.lead.id)}`)
       .on('click', (e) => { openRecord(record); DomEvent.stopPropagation(e); })
       .addTo(layer);
   }
@@ -713,7 +726,7 @@ function renderDistrictPoints(layer) {
   for (const d of state.districts) {
     if (!d.lead) continue;
     const radius = 6 + 22 * Math.sqrt(d.valid / maxValid);
-    new CircleMarker([d.lat, d.lon], {
+    new Dot([d.lat, d.lon], {
       radius,
       color: '#ffffff',
       weight: 1.5,
@@ -736,8 +749,9 @@ function renderSettlementPoints(layer) {
   const withVotes = state.settlements.filter((s) => s.lead && s.valid > 0);
   const maxValid = Math.max(...withVotes.map((s) => s.valid));
   for (const s of withVotes) {
-    const radius = 3 + 10 * Math.sqrt(s.valid / maxValid);
-    new CircleMarker([s.lat, s.lon], {
+    // ≥ 5px radius so even the smallest village is a visible, clickable dot
+    const radius = 5 + 9 * Math.sqrt(s.valid / maxValid);
+    new Dot([s.lat, s.lon], {
       radius,
       color: '#ffffff',
       weight: 0.9,
