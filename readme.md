@@ -167,7 +167,12 @@ geometry, see the `geo-processing` skill (`.agents/skills/geo-processing/SKILL.m
   Coverage is 4,052 of 4,127 five-digit EKATTEs (98.2%); 451 six-digit EKATTEs
   (post-2015 register) have no published polygons and fall back to circle markers.
 - **Circle markers / clustering** — toggle "Точки" to overlay the
-  aggregated points; settlement markers use Leaflet.markercluster at low zooms.
+  aggregated points. **District** markers are pie charts of each district's
+  vote composition — the top three candidates by votes plus a neutral
+  «Други» slice for all the rest (on ballot 2's two candidates this is just a
+  two-slice split, no remainder); the marker's size still encodes turnout and
+  clicking it opens that district's breakdown. **Settlement** markers stay
+  solid winner-coloured circles and use Leaflet.markercluster at low zooms.
 
 Boundary source: [`yurukov/Bulgaria-geocoding`](https://github.com/yurukov/Bulgaria-geocoding)
 (compiled from NSI / AGCC open data). ⚠️ See "License" section.

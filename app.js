@@ -18,6 +18,7 @@ import {
   filterRows,
   columnValue,
   sortRows,
+  pieSlicesOf,
 } from './app-core.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -599,6 +600,115 @@ class Dot extends CircleMarker {
     return super._clickTolerance() + (coarsePointer.matches ? 8 : 3);
   }
 }
+
+// A district marker drawn as a vote-composition pie instead of a solid
+// winner-coloured dot. It inherits the marker's position, turnout-scaled
+// radius, white ring, hover tooltip, circular hit-testing and click behaviour
+// from Dot — only the canvas path is different, so nothing downstream (hit
+// testing, `_pxBounds`, the tooltip binding, the click handler) changes.
+//
+// The class is the only place in the app that reaches into the Leaflet canvas
+// renderer's internals (`_ctx`, `_drawing`, `_point`, `_pxRadius`). It is
+// confined to `_updatePath` here, so a future Leaflet upgrade that renames those
+// fields (the importmap pins 2.0.0-beta.1 today) would be a local change to
+// this one class — the fallback being a divIcon/SVG pie, per the design.
+class PieDot extends Dot {
+  // `slices` is the ordered [{ id, votes, share }] list from pieSlicesOf; a
+  // null `id` marks the aggregated «Други» (others) slice.
+  constructor(latlng, slices, options) {
+    super(latlng, options);
+    this._slices = slices;
+  }
+
+  _updatePath() {
+    // With no slices (no candidate won any vote) fall back to the inherited
+    // solid-circle drawing, so a pie never appears as a blank hole.
+    if (!this._slices || this._slices.length === 0) { super._updatePath(); return; }
+    // Mirror the renderer's own guards: skip while it isn't drawing, or when the
+    // marker lies outside the renderer's visible bounds (matches `_updateCircle`).
+    const renderer = this._renderer;
+    if (!renderer || !renderer._drawing || this._empty()) return;
+    const ctx = renderer._ctx;
+    const { x, y } = this._point;
+    const r = Math.max(Math.round(this._pxRadius), 1);
+    const colors = this._sliceColors();
+
+    ctx.save();
+
+    // Fill one wedge per slice, starting at 12 o'clock and sweeping
+    // counter-clockwise, so the leading / largest slice sits on the left.
+    // Shares sum to 1, so the wedges fill the whole circle with no gap.
+    // Wedges are drawn as lineTo polygon approximations rather than ctx.arc:
+    // some canvas implementations (e.g. Orca's embedded browser) mis-render
+    // partial-arc fills and drop arc strokes entirely, while polylines render
+    // identically everywhere. At these marker radii (≤ 28 px) a 6°-per-
+    // segment approximation deviates < 0.15 px from a true arc — invisible.
+    const SEG = Math.PI / 30; // ≈ 6° per segment
+    ctx.globalAlpha = this.options.fillOpacity;
+    let angle = -Math.PI / 2;
+    for (let i = 0; i < this._slices.length; i++) {
+      const end = angle - this._slices[i].share * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let a = angle; a > end; a -= SEG) {
+        ctx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a));
+      }
+      ctx.lineTo(x + r * Math.cos(end), y + r * Math.sin(end));
+      ctx.closePath();
+      ctx.fillStyle = colors[i];
+      ctx.fill();
+      angle = end;
+    }
+
+    // Thin white separators along each slice boundary (the internal boundaries
+    // plus the wrap-around), so adjacent similar colours — the palette gives
+    // several minor candidates greys — stay readable, and seams between wedges
+    // don't read as extra slices. Skipped for a single slice (a lone wedge
+    // needs no internal line).
+    if (this._slices.length > 1) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      let sep = -Math.PI / 2;
+      for (const slice of this._slices) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + r * Math.cos(sep), y + r * Math.sin(sep));
+        ctx.stroke();
+        sep -= slice.share * Math.PI * 2;
+      }
+    }
+
+    // The existing white ring around the marker (same colour/weight/opacity the
+    // solid dot would have had), so the marker's outline is unchanged. Drawn as
+    // a polygon for the same canvas-arc-compatibility reason as the wedges.
+    if (this.options.weight !== 0) {
+      ctx.globalAlpha = this.options.opacity;
+      ctx.strokeStyle = this.options.color || '#ffffff';
+      ctx.lineWidth = this.options.weight;
+      ctx.beginPath();
+      const RING_SEG = 48;
+      for (let i = 0; i <= RING_SEG; i++) {
+        const a = (i / RING_SEG) * Math.PI * 2;
+        const px = x + r * Math.cos(a);
+        const py = y + r * Math.sin(a);
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Candidate slices use the same per-candidate palette as the popup/table/
+  // polygons (partyColorOf via the app.js wrapper); the «Други» slice (id null)
+  // uses a theme-aware neutral grey outside the candidate palette, so it reads
+  // as "everything else" rather than a party.
+  _sliceColors() {
+    return this._slices.map((s) => (s.id == null ? otherSliceColor() : partyColor(s.id)));
+  }
+}
 let fillLayer = null;   // choropleth (GeoJSON polygons)
 let markerLayer = null; // circle markers / clusters
 let basemap = null;
@@ -679,6 +789,16 @@ function getStripePattern() {
   return stripePattern;
 }
 
+// Neutral colour for the district pie's «Други» (others) slice. It is read from
+// the current theme at draw time (so a theme switch — which re-renders via
+// applyTheme → renderMapLayers → renderDistrictPoints — picks up the right
+// value), and sits clearly outside the candidate grey range (the candidate
+// palette greys are hsl(0,0%,45–70%)) so it never collides with a party colour.
+// A light grey in the light theme, a dark grey in the dark theme.
+function otherSliceColor() {
+  return document.documentElement.dataset.theme === 'dark' ? '#565b63' : '#dfe3e8';
+}
+
 function settlementChoropleth(layer) {
   for (const f of state.geo.settlements.features) {
     if (f.properties.uncounted) {
@@ -726,7 +846,12 @@ function renderDistrictPoints(layer) {
   for (const d of state.districts) {
     if (!d.lead) continue;
     const radius = 6 + 22 * Math.sqrt(d.valid / maxValid);
-    new Dot([d.lat, d.lon], {
+    // A district marker is a vote-composition pie of its top-three candidates
+    // plus a neutral «Други» slice for the rest (ballot 2's two candidates
+    // simply yield a two-slice split, no remainder). The turnout-scaled
+    // radius, white ring, hover tooltip and click-to-open-record behaviour
+    // are all inherited by PieDot from Dot and stay exactly as before.
+    new PieDot([d.lat, d.lon], pieSlicesOf(d.votes), {
       radius,
       color: '#ffffff',
       weight: 1.5,

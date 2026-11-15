@@ -55,6 +55,38 @@ export const countOverallOf = (districts, partyId) => {
   return s;
 };
 
+// Turn a record's per-candidate votes into ordered pie-chart slices: the
+// `top` candidates with the most votes, followed (only when more than `top`
+// candidates have votes) by a single neutral «Други» (others) slice that
+// aggregates every remaining candidate. Returns an ordered array of
+// `{ id, votes, share }`, where `id` is null for the remainder slice and
+// `share` is a 0–1 fraction of the record's included-vote total. The data
+// invariant `sum(votes) === valid` makes that total equal to the record's
+// valid votes, so the shares always sum to 1 and the slices fill the circle.
+//
+// Rules:
+//  - drop candidates with zero or negative votes, so no empty slice appears;
+//  - sort by votes descending, then by numeric party id ascending, so ties
+//    (including at the top-N boundary) order deterministically across renders;
+//  - take the first `top`; append the remainder only when candidates beyond the
+//    top-N still have votes — so a 2-candidate district yields exactly two
+//    slices and a 3-candidate one exactly three, with no empty remainder.
+export const pieSlicesOf = (votes, top = 3) => {
+  const entries = Object.entries(votes)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const total = entries.reduce((s, [, v]) => s + v, 0);
+  if (!total) return [];
+  const chosen = entries.slice(0, top);
+  const slices = chosen.map(([id, v]) => ({ id, votes: v, share: v / total }));
+  const rest = entries.slice(top);
+  if (rest.length) {
+    const restVotes = rest.reduce((s, [, v]) => s + v, 0);
+    slices.push({ id: null, votes: restVotes, share: restVotes / total });
+  }
+  return slices;
+};
+
 // Human-readable label for a candidate list: `"NN. Name"`. Uses the candidate
 // (pair) name when present; otherwise falls back to the party name truncated at
 // the first dash (bullet-list entries share the party's prefix), and finally to

@@ -15,6 +15,7 @@ import {
   filterRows,
   columnValue,
   sortRows,
+  pieSlicesOf,
 } from '../app-core.js';
 
 const readData = (f) => JSON.parse(readFileSync(`data/${f}`, 'utf8'));
@@ -152,6 +153,71 @@ test('orderedCandidates filters to the chosen set, ordered by votes desc', () =>
 test('orderedCandidates ignores chosen ids with no votes', () => {
   const ordered = orderedCandidates(REF(), DISTRICTS(), new Set(['1', '3']));
   assert.deepEqual(ordered, ['1']);
+});
+
+// ---- pieSlicesOf ----------------------------------------------------------------------
+
+test('pieSlicesOf orders slices by votes descending', () => {
+  const slices = pieSlicesOf({ '3': 10, '1': 50, '2': 30 });
+  assert.deepEqual(slices.map((s) => s.id), ['1', '2', '3']);
+  assert.deepEqual(slices.map((s) => s.votes), [50, 30, 10]);
+});
+test('pieSlicesOf takes the top three and aggregates the rest into «Други»', () => {
+  const slices = pieSlicesOf({ '1': 50, '2': 30, '3': 20, '4': 10, '5': 5 });
+  assert.equal(slices.length, 4); // top 3 + a single remainder
+  assert.deepEqual(slices.slice(0, 3).map((s) => s.id), ['1', '2', '3']);
+  assert.equal(slices[3].id, null); // the remainder is the «Други» slice
+  assert.equal(slices[3].votes, 15); // 10 + 5
+});
+test('pieSlicesOf shares sum to 1', () => {
+  const slices = pieSlicesOf({ '1': 50, '2': 30, '3': 20, '4': 10, '5': 5 });
+  const sum = slices.reduce((s, x) => s + x.share, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+});
+test('pieSlicesOf draws no remainder when three or fewer candidates have votes', () => {
+  const three = pieSlicesOf({ '1': 50, '2': 30, '3': 20 });
+  assert.equal(three.length, 3);
+  assert.ok(!three.some((s) => s.id === null));
+  const two = pieSlicesOf({ '1': 70, '2': 30 });
+  assert.equal(two.length, 2);
+  assert.ok(!two.some((s) => s.id === null));
+});
+test('pieSlicesOf drops zero- and negative-vote candidates', () => {
+  const slices = pieSlicesOf({ '1': 50, '2': 0, '3': -5, '4': 20 });
+  assert.deepEqual(slices.map((s) => s.id), ['1', '4']);
+  assert.equal(slices[1].share, 20 / 70);
+  // A district with only zero/negative votes yields no slices at all.
+  assert.deepEqual(pieSlicesOf({ '1': 0, '2': -3 }), []);
+});
+test('pieSlicesOf breaks ties deterministically by party id', () => {
+  // Three candidates tie at the top (40 each); they must come out ordered by id.
+  const votes = { '9': 40, '2': 40, '5': 30, '1': 40, '7': 10 };
+  const slices = pieSlicesOf(votes);
+  assert.deepEqual(slices.slice(0, 3).map((s) => s.id), ['1', '2', '9']);
+  // remainder = candidate 5 (30) + candidate 7 (10) = 40
+  assert.equal(slices[3].id, null);
+  assert.equal(slices[3].votes, 40);
+  // Deterministic: repeated calls (and shuffled key order) give the same order.
+  assert.deepEqual(pieSlicesOf(votes).map((s) => s.id), slices.map((s) => s.id));
+  const shuffled = pieSlicesOf({ '5': 30, '7': 10, '1': 40, '9': 40, '2': 40 });
+  assert.deepEqual(shuffled.map((s) => s.id), slices.map((s) => s.id));
+});
+test('pieSlicesOf honours a custom top-N cut-off', () => {
+  const slices = pieSlicesOf({ '1': 50, '2': 30, '3': 20, '4': 10, '5': 5 }, 2);
+  assert.equal(slices.length, 3); // top 2 + remainder
+  assert.deepEqual(slices.slice(0, 2).map((s) => s.id), ['1', '2']);
+  assert.equal(slices[2].id, null);
+  assert.equal(slices[2].votes, 35); // 20 + 10 + 5
+});
+test('pieSlicesOf matches the real ballot1 district composition', () => {
+  // Every committed district: shares sum to 1, ≤ 3 candidate slices + «Други».
+  for (const f of ['ballot1', 'ballot2']) {
+    for (const d of JSON.parse(readFileSync(`data/${f}/districts.json`, 'utf8'))) {
+      const slices = pieSlicesOf(d.votes);
+      assert.ok(slices.length >= 1 && slices.length <= 4, `${f}:${d.name} slice count`);
+      assert.ok(Math.abs(slices.reduce((s, x) => s + x.share, 0) - 1) < 1e-9, `${f}:${d.name} shares sum to 1`);
+    }
+  }
 });
 
 // ---- filterRows --------------------------------------------------------------------
